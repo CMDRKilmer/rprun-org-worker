@@ -3,11 +3,14 @@
 // 注意：tests/setup.ts 同时被 vitest.config.ts 的 setupFiles 引用，
 // 也被 integration.test.ts 显式 import。
 import schemaSql from '../src/db/migrations/001_init.sql?raw';
+import extensionUsersSql from '../src/db/migrations/002_extension_users.sql?raw';
+import partialClaimParentTaskSql from '../src/db/migrations/005_partial_claim_parent_task.sql?raw';
 import listingsSql from '../src/db/migrations/006_listings.sql?raw';
 import tasksListingIdSql from '../src/db/migrations/007_tasks_listing_id.sql?raw';
 import dropParentTaskIdSql from '../src/db/migrations/008_drop_parent_task_id.sql?raw';
 import chainSyncSql from '../src/db/migrations/009_chain_sync.sql?raw';
 import chainSyncPerShipSql from '../src/db/migrations/010_chain_sync_per_ship.sql?raw';
+import userConfigsSql from '../src/db/migrations/012_user_configs.sql?raw';
 import type { Env } from '../src/config';
 
 export const SCHEMA_SQL = schemaSql;
@@ -18,9 +21,10 @@ export const SCHEMA_SQL = schemaSql;
 // 会被截断为 "incomplete input"。把换行折叠为空格、压成单行后，exec 能
 // 按 SQLite 规则切分语句（trigger 的 BEGIN/END 也能正确处理）。
 export function formatSqlForExec(sql: string): string {
-  // 移除单行注释（-- ... 至行尾），折叠为单行，避免 exec 按行误切
+  // 移除单行注释（-- ... 至行尾），折叠为单行，避免 exec 按行误切。
+  // 兼容 Windows CRLF（\r\n），避免残留 \r 导致 --.*$ 失效。
   return sql
-    .split('\n')
+    .split(/\r?\n/)
     .map(line => line.replace(/--.*$/, '').trim())
     .filter(line => line.length > 0)
     .join(' ');
@@ -29,11 +33,14 @@ export function formatSqlForExec(sql: string): string {
 // 应用 schema 到测试 D1
 export async function applySchema(env: Env): Promise<void> {
   await env.DB.exec(formatSqlForExec(schemaSql));
+  await env.DB.exec(formatSqlForExec(extensionUsersSql));
+  await env.DB.exec(formatSqlForExec(partialClaimParentTaskSql));
   await env.DB.exec(formatSqlForExec(listingsSql));
   await env.DB.exec(formatSqlForExec(tasksListingIdSql));
   await env.DB.exec(formatSqlForExec(dropParentTaskIdSql));
   await env.DB.exec(formatSqlForExec(chainSyncSql));
   await env.DB.exec(formatSqlForExec(chainSyncPerShipSql));
+  await env.DB.exec(formatSqlForExec(userConfigsSql));
 }
 
 // 清空所有表（每个测试前调用）
@@ -49,6 +56,9 @@ export async function truncateAll(env: Env): Promise<void> {
     'rate_limit_buckets', // 无外键
     'listings',        // 引用 users；最后删
     'chain_sync',      // 无外键；按 company_code 隔离
+    'extension_users', // 无外键
+    'user_config_chunks', // 引用 users
+    'user_configs',    // 引用 users
     'users',           // 最后删除（被其他表引用）
   ];
   for (const t of tables) {

@@ -14,6 +14,7 @@ ORG（组织管理面板）后端 Cloudflare Worker。独立部署，提供邀�
 - **notes / audit-logs**：附属于任务的笔记与不可变审计日志（任务删除保留审计）。
 - **match-contract-service**：基于 `task.contractJson` 的权威合同匹配服务，配合前端的 `AUTO_LINK_CONTRACT.md` "方案 B"。
 - **chain-sync**（`/chain-sync`）：环线多端同步端点。每个 PrUn 公司账号（JWT `company_code`）一份环线快照（配置 + chainRuns + 环线 ACT 包/触发器，payload 为透传 JSON）。`GET` 拉取快照（无记录 204）；`PUT` 带 `baseUpdatedAt` 乐观锁——库内 `updated_at` 更新时返回 409 + 最新快照，前端重新合并（`src/db/migrations/009_chain_sync.sql`、`src/db/repositories/chain-sync.repo.ts`、`src/routes/chain-sync.ts`）。
+- **user-config**（`/user-config`）：插件全量配置云端同步端点。按登录 `user_id` 单槽存储前端 gzip 压缩后的脱敏 `userData` 二进制流（单次上限 5 MiB 压缩后字节），通过 D1 分片表（每片 384 KiB 原始字节 / 512 KiB base64 `TEXT`）与 `db.batch()` 原子读写绕过 D1 单行 1 MiB 限制。提供 `GET /user-config/meta`、`PUT /user-config`、`GET /user-config`、`DELETE /user-config`（`src/db/migrations/012_user_configs.sql`、`src/db/repositories/user-configs.repo.ts`、`src/routes/user-config.ts`）。
 
 `/tasks` 与 `/board/audit-logs` 统一返回 `{ items, nextCursor }`。
 
