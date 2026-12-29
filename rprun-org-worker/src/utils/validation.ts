@@ -2,7 +2,7 @@
 import { z } from 'zod';
 
 export const registerSchema = z.object({
-  email: z.string().email(),
+  email: z.email(),
   password: z.string().min(8).max(128),
   inviteCode: z.string().regex(/^[A-Z2-9]{10}$/),
   prunUsername: z.string().min(1).max(64),
@@ -10,7 +10,7 @@ export const registerSchema = z.object({
 });
 
 export const loginSchema = z.object({
-  email: z.string().email(),
+  email: z.email(),
   password: z.string().min(1).max(128),
 });
 
@@ -47,14 +47,14 @@ export const createTaskSchema = z.object({
   type: z.enum(['BUY', 'SELL', 'SHIP', 'LOAN']),
   contractJson: contractJsonSchema.refine(
     (cj) => cj.items.length === 1,
-    { message: 'tasks require exactly 1 item; use POST /listings for multi-item listings' },
+    { error: 'tasks require exactly 1 item; use POST /listings for multi-item listings' },
   ),
-  expiresAt: z.string().datetime().optional(),
+  expiresAt: z.iso.datetime().optional(),
 });
 
 export const patchTaskSchema = z.object({
   contractJson: contractJsonSchema.optional(),
-  expiresAt: z.string().datetime().nullable().optional(),
+  expiresAt: z.iso.datetime().nullable().optional(),
 });
 
 export const cancelTaskSchema = z.object({
@@ -112,7 +112,7 @@ export const chainSyncPutSchema = z
     baseUpdatedAt: z.number().int().nonnegative(),
   })
   .refine((v) => (JSON.stringify(v.payload)?.length ?? 0) <= 512 * 1024, {
-    message: 'chain sync payload exceeds 512KB',
+    error: 'chain sync payload exceeds 512KB',
   });
 
 export const generateInviteCodesSchema = z.object({
@@ -151,7 +151,7 @@ export const createListingSchema = z.object({
   location: z.string().max(64).optional(),
   origin: z.string().max(64).optional(),
   destination: z.string().max(64).optional(),
-  expiresAt: z.string().datetime().optional(),
+  expiresAt: z.iso.datetime().optional(),
 });
 
 export const listListingsQuerySchema = z.object({
