@@ -3,7 +3,7 @@ import { describe, it, expect, beforeAll, beforeEach } from 'vitest';
 import { env, SELF } from 'cloudflare:test';
 import { applySchema, truncateAll, seedBoardUser } from './setup';
 import { generateCodes } from '../src/services/invite-service';
-import type { AuthSession, OrgTask } from '../src/types';
+import type { AuthSession, OrgListing, OrgTask } from '../src/types';
 
 describe('ORG backend integration', () => {
   // v0.13+ 存储隔离按测试文件级别（per-test-file），所有测试共享同一个 D1
@@ -54,35 +54,36 @@ describe('ORG backend integration', () => {
     expect(boardLoginRes.status).toBe(200);
     const boardAccessToken = ((await boardLoginRes.json()) as AuthSession).accessToken;
 
-    // 5. BOARD 发布任务
-    const createRes = await SELF.fetch('http://localhost/tasks', {
+    // 5. BOARD 发布挂单（老架构 POST /tasks + /tasks/:id/claim 已删除，
+    //    接取统一走 listings：发布挂单 → 接取时创建 task）
+    const createRes = await SELF.fetch('http://localhost/listings', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${boardAccessToken}` },
       body: JSON.stringify({
         type: 'BUY',
-        contractJson: {
-          template: 'BUY',
-          currency: 'AIC',
-          name: 'Test Buy',
-          location: 'Antares',
-          items: [{ commodity: 'RAT', amount: 100, price: 50 }],
-        },
+        commodity: 'RAT',
+        amount: 100,
+        price: 50,
+        currency: 'AIC',
+        location: 'Antares',
       }),
     });
     expect(createRes.status).toBe(201);
-    const task = (await createRes.json()) as OrgTask;
-    expect(task.status).toBe('PUBLISHED');
-    const taskId = task.id;
+    const listing = (await createRes.json()) as OrgListing;
+    expect(listing.status).toBe('OPEN');
 
-    // 6. COLLABORATOR 接取任务
-    const claimRes = await SELF.fetch(`http://localhost/tasks/${taskId}/claim`, {
+    // 6. COLLABORATOR 全量接取挂单 → 创建 AWAITING_CONTRACT task，挂单关闭
+    const claimRes = await SELF.fetch(`http://localhost/listings/${listing.id}/claim`, {
       method: 'POST',
-      headers: { Authorization: `Bearer ${colabAccessToken}` },
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${colabAccessToken}` },
+      body: JSON.stringify({ amount: 100 }),
     });
-    expect(claimRes.status).toBe(200);
-    const claimed = (await claimRes.json()) as OrgTask;
-    expect(claimed.status).toBe('AWAITING_CONTRACT');
-    expect(claimed.claimerId).toBe(session.user.id);
+    expect(claimRes.status).toBe(201);
+    const claimed = ((await claimRes.json()) as { task: OrgTask; listing: OrgListing });
+    expect(claimed.task.status).toBe('AWAITING_CONTRACT');
+    expect(claimed.task.claimerId).toBe(session.user.id);
+    expect(claimed.listing.status).toBe('CLOSED');
+    const taskId = claimed.task.id;
 
     // 7. link-contract（不改变状态）
     const linkRes = await SELF.fetch(`http://localhost/tasks/${taskId}/link-contract`, {
@@ -139,9 +140,9 @@ describe('ORG backend integration', () => {
     expect(body.error.code).toBe('FORBIDDEN');
   });
 
-  it('cannot claim own published task', async () => {
+  it('cannot claim own published listing', async () => {
     const board = await seedBoardUser(env, 'board@org.local');
-    // 直接用 BOARD 登录拿 token（BOARD 也能发布任务）
+    // 直接用 BOARD 登录拿 token（BOARD 也能发布挂单）
     const loginRes = await SELF.fetch('http://localhost/auth/login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -149,20 +150,21 @@ describe('ORG backend integration', () => {
     });
     const { accessToken } = (await loginRes.json()) as AuthSession;
 
-    const createRes = await SELF.fetch('http://localhost/tasks', {
+    const createRes = await SELF.fetch('http://localhost/listings', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` },
       body: JSON.stringify({
-        type: 'SELL',
-        contractJson: { template: 'SELL', currency: 'AIC', items: [{ commodity: 'RAT', amount: 10 }] },
+        type: 'SELL', commodity: 'RAT', amount: 10, price: 50, currency: 'AIC', location: 'Antares',
       }),
     });
-    const taskId = ((await createRes.json()) as OrgTask).id;
+    expect(createRes.status).toBe(201);
+    const listingId = ((await createRes.json()) as OrgListing).id;
 
-    // 接自己的任务 → 400
-    const claimRes = await SELF.fetch(`http://localhost/tasks/${taskId}/claim`, {
+    // 接自己的挂单 → 400
+    const claimRes = await SELF.fetch(`http://localhost/listings/${listingId}/claim`, {
       method: 'POST',
-      headers: { Authorization: `Bearer ${accessToken}` },
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` },
+      body: JSON.stringify({ amount: 5 }),
     });
     expect(claimRes.status).toBe(400);
     expect(((await claimRes.json()) as { error: { code: string } }).error.code).toBe('CANNOT_CLAIM_OWN');
