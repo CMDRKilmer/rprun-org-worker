@@ -70,6 +70,11 @@ export async function truncateAll(env: Env): Promise<void> {
 // 注意：users.invite_code_id 为 NOT NULL UNIQUE（架构 §12.5），
 // 所以必须先插一行 invite_codes 再引用其 id（即使该码不会被使用）
 export async function seedBoardUser(env: Env, email = 'board@test.local'): Promise<{ id: string; email: string }> {
+  // 幂等：同一测试内多次调用（如 listings 的 registerCollaborator 每次都 seed）
+  // 直接返回已有用户，避免 UNIQUE 约束冲突。
+  const existing = await env.DB.prepare(`SELECT id FROM users WHERE email = ?`)
+    .bind(email).first<{ id: string }>();
+  if (existing) return { id: existing.id, email };
   const { hashPassword } = await import('../src/utils/password');
   const { generateInviteCode } = await import('../src/utils/invite-code');
   const passwordHash = await hashPassword('password123');
@@ -83,6 +88,8 @@ export async function seedBoardUser(env: Env, email = 'board@test.local'): Promi
   await env.DB.prepare(
     `INSERT INTO users (id, email, password_hash, prun_username, company_code, display_name, role, invite_code_id)
      VALUES (?, ?, ?, ?, ?, ?, 'BOARD', ?)`,
-  ).bind(userId, email, passwordHash, 'board_user', 'BRC', 'Board User', inviteId).run();
+  // prun_username 带随机后缀，避免与测试中通过注册流程创建的
+  // board_user/BRC 等用户撞 (prun_username, company_code) 唯一约束。
+  ).bind(userId, email, passwordHash, `board_${userId.slice(0, 8)}`, 'BRC', 'Board User', inviteId).run();
   return { id: userId, email };
 }

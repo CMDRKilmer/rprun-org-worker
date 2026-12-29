@@ -12,8 +12,9 @@ async function registerCollaborator(
   prunUsername: string,
   companyCode: string,
 ): Promise<string> {
-  // 拿一个邀请码
-  const board = await seedBoardUser(env, 'board@org.local');
+  // 拿一个邀请码。用独立的 seeder 账号，避免与待注册用户
+  // （如 board@org.local）撞 email 唯一约束；seed 本身幂等，可多次调用。
+  const board = await seedBoardUser(env, 'seeder@org.local');
   const codes = await generateCodes(env, 1, board.id, board.id);
   const inviteCode = codes[0].code;
   const reg = await SELF.fetch('http://localhost/auth/register', {
